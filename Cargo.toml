@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/esp32", "crates/protocol"]
+members = ["crates/esp32", "crates/protocol", "crates/stm32"]
 default-members = ["crates/protocol"]
 
 [workspace.package]
