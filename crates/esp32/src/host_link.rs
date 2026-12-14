@@ -18,20 +18,19 @@
 //! written to this transport while a run is active.
 
 use std::fmt::Write as _;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
 #[cfg(all(feature = "native-usb", esp32s3))]
 use esp_idf_svc::hal::delay::TickType;
-use esp_idf_svc::hal::uart::UartDriver;
 #[cfg(all(feature = "native-usb", esp32s3))]
 use esp_idf_svc::hal::usb_serial::UsbSerialDriver;
 use protocol::RoutineCommand;
 
 use crate::hub::TelemetryHub;
+use crate::i2c_bus::{self, SharedI2c};
 use crate::state::{RunState, Terminal};
-use crate::uart;
 
 const MAX_COMMAND_LINE: usize = 512;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -145,26 +144,22 @@ impl HostTransport for UsbTransport {
 }
 
 #[cfg(not(all(feature = "native-usb", esp32s3)))]
-pub fn run(
-    shared: Arc<Mutex<UartDriver<'static>>>,
-    hub: Arc<TelemetryHub>,
-    state: Arc<RunState>,
-) -> Result<()> {
-    host_loop(shared, hub, state, ConsoleTransport::new())
+pub fn run(bus: SharedI2c, hub: Arc<TelemetryHub>, state: Arc<RunState>) -> Result<()> {
+    host_loop(bus, hub, state, ConsoleTransport::new())
 }
 
 #[cfg(all(feature = "native-usb", esp32s3))]
 pub fn run(
-    shared: Arc<Mutex<UartDriver<'static>>>,
+    bus: SharedI2c,
     hub: Arc<TelemetryHub>,
     state: Arc<RunState>,
     usb: UsbSerialDriver<'static>,
 ) -> Result<()> {
-    host_loop(shared, hub, state, UsbTransport(usb))
+    host_loop(bus, hub, state, UsbTransport(usb))
 }
 
 fn host_loop<S: HostTransport>(
-    shared: Arc<Mutex<UartDriver<'static>>>,
+    bus: SharedI2c,
     hub: Arc<TelemetryHub>,
     state: Arc<RunState>,
     mut transport: S,
@@ -200,7 +195,7 @@ fn host_loop<S: HostTransport>(
             match byte {
                 b'\n' => {
                     if !overflow {
-                        handle_command(&shared, &hub, &state, &mut transport, &line)?;
+                        handle_command(&bus, &hub, &state, &mut transport, &line)?;
                     }
                     line.clear();
                     overflow = false;
@@ -274,7 +269,7 @@ fn end_active_run(
 }
 
 fn handle_command(
-    shared: &Arc<Mutex<UartDriver<'static>>>,
+    bus: &SharedI2c,
     hub: &Arc<TelemetryHub>,
     state: &Arc<RunState>,
     transport: &mut impl HostTransport,
@@ -356,7 +351,7 @@ fn handle_command(
                 // samples it already queued are not mistaken for the new run.
                 end_active_run(hub, state, transport)?;
 
-                let forwarded = uart::forward(shared, &command);
+                let forwarded = i2c_bus::send_command(bus, &command);
 
                 if forwarded {
                     hub.clear();

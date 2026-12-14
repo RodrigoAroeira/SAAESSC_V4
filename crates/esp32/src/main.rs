@@ -1,12 +1,11 @@
 mod host_link;
 mod http;
 mod hub;
-mod i2c_slave;
+mod i2c_bus;
 mod state;
-mod uart;
 mod wifi;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::peripherals::Peripherals;
@@ -24,37 +23,31 @@ fn main() -> anyhow::Result<()> {
 
     let wifi = wifi::start_ap(peripherals.modem, sys_loop, nvs)?;
 
-    let uart = uart::open(
-        peripherals.uart1,
-        peripherals.pins.gpio17,
-        peripherals.pins.gpio16,
+    // Lab wiring not recorded yet: fail fast until SDA/SCL are set.
+    #[cfg(not(doc))]
+    compile_error!(
+        "Set I2C SDA/SCL pins in crates/esp32/src/main.rs (from lab wiring) before building."
+    );
+
+    let bus = i2c_bus::open(
+        peripherals.i2c0,
+        peripherals.pins.gpio21.into(),
+        peripherals.pins.gpio18.into(),
     )?;
-    let shared = Arc::new(Mutex::new(uart));
 
     let hub = Arc::new(hub::TelemetryHub::default());
     let state = Arc::new(state::RunState::new());
 
-    let server = http::start(shared.clone(), hub.clone(), state.clone())?;
+    let server = http::start(bus.clone(), hub.clone(), state.clone())?;
 
-    // Lab wiring not recorded yet: fail fast until SDA/SCL are set.
-    let i2c_hub = hub.clone();
-    let i2c_state = state.clone();
-    let i2c = std::thread::Builder::new()
-        .name("i2c-slave".into())
+    let poll_bus = bus.clone();
+    let poll_hub = hub.clone();
+    let poll_state = state.clone();
+    let i2c_poller = std::thread::Builder::new()
+        .name("i2c-poller".into())
         .stack_size(8 * 1024)
-        .spawn(#[expect(unreachable_code)] move || {
-            #[cfg(not(doc))]
-            compile_error!("Set I2C SDA/SCL pins in crates/esp32/src/main.rs (from lab wiring) before building.");
-
-            if let Err(error) = i2c_slave::run(
-                peripherals.i2c0,
-                peripherals.pins.gpio21.into(),
-                peripherals.pins.gpio18.into(),
-                i2c_hub,
-                i2c_state,
-            ) {
-                log::error!("I2C telemetry slave stopped: {error:?}");
-            }
+        .spawn(move || {
+            i2c_bus::run_telemetry_poller(poll_bus, poll_hub, poll_state);
         })?;
 
     #[cfg(all(feature = "native-usb", esp32s3))]
@@ -76,9 +69,9 @@ fn main() -> anyhow::Result<()> {
         .stack_size(16 * 1024)
         .spawn(move || {
             #[cfg(all(feature = "native-usb", esp32s3))]
-            let result = host_link::run(shared, hub, state, usb);
+            let result = host_link::run(bus, hub, state, usb);
             #[cfg(not(all(feature = "native-usb", esp32s3)))]
-            let result = host_link::run(shared, hub, state);
+            let result = host_link::run(bus, hub, state);
 
             if let Err(error) = result {
                 log::error!("host link stopped: {error:?}");
@@ -86,7 +79,7 @@ fn main() -> anyhow::Result<()> {
         })?;
 
     // Dropping these would stop Wi-Fi, the HTTP server, and the worker threads.
-    let _keepalive = (wifi, server, i2c, host);
+    let _keepalive = (wifi, server, i2c_poller, host);
 
     loop {
         std::thread::sleep(std::time::Duration::from_secs(3600));
