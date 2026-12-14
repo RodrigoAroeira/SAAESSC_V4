@@ -22,6 +22,14 @@
 //! The JSON representation used by the ESP32 front end is a flat, tagged
 //! object with `"test_type"` set to `"eis"`, `"cv"`, `"cccd"`, or `"cccsd"`.
 //! It is available with the `json` feature and is not used on the STM32.
+//!
+//! Telemetry is the legacy ASCII line `current voltage time_ms[_freq]`; see
+//! [`telemetry`]. It is separate from the command enum because it carries
+//! measurements, not request parameters.
+
+pub mod telemetry;
+
+pub use telemetry::{LineAssembler, MAX_LINE, Telemetry, TelemetryError, parse_line};
 
 /// Acknowledgement byte written by the peer after accepting a packet.
 pub const ACK_BYTE: u8 = 0xA5;
