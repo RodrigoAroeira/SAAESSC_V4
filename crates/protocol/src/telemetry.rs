@@ -16,6 +16,12 @@ use core::fmt;
 /// Longest accepted sample line, excluding the line terminator.
 pub const MAX_LINE: usize = 96;
 
+/// Number of bytes the ESP32 polls from the STM32 in one telemetry read.
+///
+/// The STM32 serves queued telemetry bytes and pads the remainder with `0x00`
+/// when fewer bytes are available. Callers must skip `0x00` padding bytes.
+pub const POLL_CHUNK: usize = 64;
+
 /// One telemetry value carried from the measurement firmware to the host.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Telemetry {

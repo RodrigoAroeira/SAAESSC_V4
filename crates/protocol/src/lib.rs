@@ -29,7 +29,7 @@
 
 pub mod telemetry;
 
-pub use telemetry::{LineAssembler, MAX_LINE, Telemetry, TelemetryError, parse_line};
+pub use telemetry::*;
 
 /// Acknowledgement byte written by the peer after accepting a packet.
 pub const ACK_BYTE: u8 = 0xA5;
@@ -256,6 +256,37 @@ impl RoutineCommand {
     /// ESP32 front end.
     pub fn to_json(&self) -> serde_json::Result<String> {
         serde_json::to_string(self)
+    }
+}
+
+/// Status byte returned by the STM32 for a command transaction
+///
+/// The ESP32 sends a [`RoutineCommand`] with `write_read` and reads
+/// this one-byte status in the same transaction. Timeout, I/O, or no
+/// response is handled by the ESP32 side. Not represented by this `enum`
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandStatus {
+    /// Command decoded and accepted; the routine was started.
+    Accepted = 0xA5,
+    /// Command was valid, but a routine is already running. The command is
+    /// rejected without preempting the running routine or clearing telemetry.
+    Busy = 0xB0,
+    /// Command was not acceptable (bad tag, decode/length error, or invalid
+    /// parameters). Retrying the same bytes will not help.
+    Invalid = 0xB1,
+}
+
+impl TryFrom<u8> for CommandStatus {
+    type Error = &'static str;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0xA5 => Ok(Self::Accepted),
+            0xB0 => Ok(Self::Busy),
+            0xB1 => Ok(Self::Invalid),
+            _ => Err("Invalid byte for CommandStatus"),
+        }
     }
 }
 
