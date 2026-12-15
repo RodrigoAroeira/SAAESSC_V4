@@ -332,9 +332,10 @@ impl<'d> RoutineRunner<'d> {
             }
 
             if let Some(t0) = discharge_started
-                && t0.elapsed().as_millis() >= (discharge_time_s * 1000.0) as u64 {
-                    break;
-                }
+                && t0.elapsed().as_millis() >= (discharge_time_s * 1000.0) as u64
+            {
+                break;
+            }
 
             self.emit(started, None);
 
