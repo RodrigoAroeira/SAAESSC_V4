@@ -11,15 +11,14 @@ mod signal_generator;
 use defmt::info;
 use defmt_rtt as _;
 use embassy_executor::Spawner;
+use embassy_stm32::Config;
 use embassy_stm32::adc::Adc;
 use embassy_stm32::dac::Dac;
-use embassy_stm32::dma::NoDma;
-use stm32_metapac::interrupt;
+use embassy_stm32::pac::interrupt;
 use embassy_stm32::rcc::{
     ADCPrescaler, AHBPrescaler, APBPrescaler, Hse, HseMode, Pll, PllMul, PllSource, Sysclk,
 };
 use embassy_stm32::time::Hertz;
-use embassy_stm32::Config;
 use panic_probe as _;
 
 use crate::acquisition::{CurrentScale, VoltageScale};
@@ -76,7 +75,7 @@ async fn main(spawner: Spawner) {
 
     i2c_slave::init(p.I2C1, p.PB6, p.PB7);
 
-    let dac = Dac::new(p.DAC1, NoDma, NoDma, p.PA4, p.PA5);
+    let dac = Dac::new_blocking(p.DAC1, p.PA4, p.PA5);
     let (dac_ch1, dac_ch2) = dac.split();
     let siggen = SignalGenerator::new(dac_ch1, dac_ch2);
 

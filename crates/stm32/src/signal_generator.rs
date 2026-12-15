@@ -3,8 +3,7 @@
 use core::f32::consts::PI;
 
 use embassy_stm32::dac::{DacChannel, Value};
-use embassy_stm32::dma::NoDma;
-use embassy_stm32::peripherals::DAC1;
+use embassy_stm32::mode::Blocking;
 use libm::sinf;
 
 use crate::gpio::FrontEndGpio;
@@ -12,8 +11,8 @@ use crate::gpio::FrontEndGpio;
 const DAC_CENTER: f32 = 2048.0;
 const DAC_MAX: u16 = 4095;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WaveformType {
     Sine,
     Square,
@@ -115,15 +114,12 @@ pub fn fill_vector(
 }
 
 pub struct SignalGenerator<'d> {
-    ch1: DacChannel<'d, DAC1, 1, NoDma>,
-    ch2: DacChannel<'d, DAC1, 2, NoDma>,
+    ch1: DacChannel<'d, Blocking>,
+    ch2: DacChannel<'d, Blocking>,
 }
 
 impl<'d> SignalGenerator<'d> {
-    pub fn new(
-        mut ch1: DacChannel<'d, DAC1, 1, NoDma>,
-        mut ch2: DacChannel<'d, DAC1, 2, NoDma>,
-    ) -> Self {
+    pub fn new(mut ch1: DacChannel<'d, Blocking>, mut ch2: DacChannel<'d, Blocking>) -> Self {
         ch1.enable();
         ch2.enable();
         Self { ch1, ch2 }

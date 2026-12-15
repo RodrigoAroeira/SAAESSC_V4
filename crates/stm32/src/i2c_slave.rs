@@ -1,6 +1,6 @@
 //! I2C1 slave link (`PB6` = SCL, `PB7` = SDA, 7-bit address `0x42`).
 //!
-//! `embassy-stm32` 0.2 only exposes master mode for the STM32F1 I2Cv1 peripheral,
+//! `embassy-stm32` only exposes master mode for the STM32F1 I2Cv1 peripheral,
 //! so this module drives `pac::I2C1` directly in interrupt-driven slave mode.
 //!
 //! Matches `crates/esp32/src/i2c_bus.rs`:
@@ -14,9 +14,9 @@ use core::fmt::Write as _;
 
 use cortex_m::peripheral::NVIC;
 use defmt::{info, warn};
-use embassy_stm32::gpio::Pin;
-use stm32_metapac as pac;
-use stm32_metapac::gpio::vals::{CnfOut, Mode};
+use embassy_stm32::Peri;
+use embassy_stm32::pac;
+use embassy_stm32::pac::gpio::vals::{CnfOut, Mode};
 use embassy_stm32::peripherals::{I2C1, PB6, PB7};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -100,7 +100,7 @@ fn pop_tx_byte() -> u8 {
 
 /// Configures `PB6` (SCL) and `PB7` (SDA) as alternate-function open-drain and
 /// initializes `I2C1` in 7-bit slave mode (`0x42`) with event/error interrupts.
-pub fn init(_i2c: I2C1, pb6: PB6, pb7: PB7) {
+pub fn init(_i2c: Peri<'static, I2C1>, _pb6: Peri<'static, PB6>, _pb7: Peri<'static, PB7>) {
     pac::RCC.apb2enr().modify(|w| {
         w.set_gpioben(true);
         w.set_afioen(true);
@@ -110,7 +110,6 @@ pub fn init(_i2c: I2C1, pb6: PB6, pb7: PB7) {
     pac::RCC.apb1rstr().modify(|w| w.set_i2c1rst(false));
 
     // PB6 (SCL) and PB7 (SDA): Alternate Function Open-Drain, 50 MHz (`CNF = 0b11`).
-    let _ = (pb6.pin(), pb7.pin());
     pac::GPIOB.cr(0).modify(|w| {
         w.set_mode(6, Mode::OUTPUT50MHZ);
         w.set_cnf_out(6, CnfOut::ALT_OPEN_DRAIN);

@@ -1,5 +1,6 @@
 //! Analog front-end relay, mode, and programmable-gain switches (`gpio_handler.c`).
 
+use embassy_stm32::Peri;
 use embassy_stm32::gpio::{Level, Output, Pin, Speed};
 
 use crate::acquisition::{Calibration, CurrentScale, VoltageScale};
@@ -26,15 +27,15 @@ pub struct FrontEndGpio<'d> {
 impl<'d> FrontEndGpio<'d> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        pc0: impl Pin + 'd,
-        pc1: impl Pin + 'd,
-        pc2: impl Pin + 'd,
-        pb14: impl Pin + 'd,
-        pb15: impl Pin + 'd,
-        pc6: impl Pin + 'd,
-        pc7: impl Pin + 'd,
-        pc8: impl Pin + 'd,
-        pc9: impl Pin + 'd,
+        pc0: Peri<'d, impl Pin>,
+        pc1: Peri<'d, impl Pin>,
+        pc2: Peri<'d, impl Pin>,
+        pb14: Peri<'d, impl Pin>,
+        pb15: Peri<'d, impl Pin>,
+        pc6: Peri<'d, impl Pin>,
+        pc7: Peri<'d, impl Pin>,
+        pc8: Peri<'d, impl Pin>,
+        pc9: Peri<'d, impl Pin>,
     ) -> Self {
         Self {
             out_en0: Output::new(pc0, Level::Low, Speed::Low),

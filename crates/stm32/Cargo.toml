@@ -4,16 +4,15 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-embassy-stm32 = { version = "0.2", features = ["stm32f103re", "time-driver-tim2", "exti", "memory-x", "defmt"] }
-embassy-sync = { version = "0.6", features = ["defmt"] }
-embassy-time = { version = "0.4", features = ["defmt", "defmt-timestamp-uptime"] }
-heapless = "0.8"
+embassy-sync = { version = "0.8.0", features = ["defmt"] }
+embassy-time = { version = "0.5.2", features = ["defmt", "defmt-timestamp-uptime", "tick-hz-32_768"] }
+heapless = "0.9"
 libm = "0.2"
 protocol.workspace = true
 cortex-m = { version = "0.7.10", features = ["inline-asm", "critical-section-single-core"] }
 cortex-m-rt = "0.7.7"
-defmt = "0.3"
-defmt-rtt = "0.4"
-panic-probe = { version = "0.3", features = ["print-defmt"] }
+defmt = "1.2.0"
+defmt-rtt = "0.4.2"
+panic-probe = { version = "0.3.2", features = ["print-defmt"] }
 embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread", "defmt"] }
-stm32-metapac = { version = "16", features = ["stm32f103re", "pac"] }
+embassy-stm32 = { version = "0.6", features = ["defmt", "stm32f103re", "time-driver-any", "memory-x", "unstable-pac", "exti"] }

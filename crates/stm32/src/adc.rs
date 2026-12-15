@@ -5,6 +5,7 @@
 
 use core::cell::{Cell, RefCell};
 
+use embassy_stm32::Peri;
 use embassy_stm32::adc::{Adc, SampleTime};
 use embassy_stm32::peripherals::{ADC1, PA0, PA1};
 use embassy_sync::blocking_mutex::Mutex;
@@ -81,12 +82,10 @@ impl SharedAdc {
 #[embassy_executor::task]
 pub async fn adc_task(
     mut adc: Adc<'static, ADC1>,
-    mut pa0_current: PA0,
-    mut pa1_voltage: PA1,
+    mut pa0_current: Peri<'static, PA0>,
+    mut pa1_voltage: Peri<'static, PA1>,
     shared: &'static SharedAdc,
 ) {
-    adc.set_sample_time(SampleTime::CYCLES1_5);
-
     let mut period = shared.current_period();
     let mut ticker = Ticker::every(period);
 
@@ -99,8 +98,8 @@ pub async fn adc_task(
             ticker = Ticker::every(period);
         }
 
-        let raw_current = adc.read(&mut pa0_current).await;
-        let raw_voltage = adc.read(&mut pa1_voltage).await;
+        let raw_current = adc.read(&mut pa0_current, SampleTime::CYCLES1_5).await;
+        let raw_voltage = adc.read(&mut pa1_voltage, SampleTime::CYCLES1_5).await;
         shared.update(raw_current, raw_voltage);
     }
 }
