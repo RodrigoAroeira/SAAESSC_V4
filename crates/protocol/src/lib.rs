@@ -3,8 +3,9 @@
 //! Wire protocol shared by the ESP32 gateway and the STM32 measurement firmware.
 //!
 //! A [`RoutineCommand`] describes one supercapacitor characterization routine.
-//! The gateway serializes it into a fixed-size [`Packet`], sends it over UART,
-//! and waits for the peer to answer with [`ACK_BYTE`].
+//! The ESP32 (I2C master) serializes it into a fixed-size [`Packet`] and sends
+//! it to the STM32 (I2C slave, address `0x42`) with a `write_read`: 24 command
+//! bytes followed by a 1-byte [`CommandStatus`] response.
 //!
 //! # Packet layout
 //!
@@ -25,14 +26,17 @@
 //!
 //! Telemetry is the legacy ASCII line `current voltage time_ms[_freq]`; see
 //! [`telemetry`]. It is separate from the command enum because it carries
-//! measurements, not request parameters.
+//! measurements, not request parameters. The ESP32 polls telemetry from the
+//! STM32 in fixed [`POLL_CHUNK`]-byte reads.
 
 pub mod telemetry;
 
 pub use telemetry::*;
 
 /// Acknowledgement byte written by the peer after accepting a packet.
-pub const ACK_BYTE: u8 = 0xA5;
+///
+/// Prefer [`CommandStatus::Accepted`] for new code.
+pub const ACK_BYTE: u8 = CommandStatus::Accepted as u8;
 
 /// Fixed size of an encoded [`RoutineCommand`] on the wire, in bytes.
 pub const PACKET_LEN: usize = 24;
@@ -259,11 +263,11 @@ impl RoutineCommand {
     }
 }
 
-/// Status byte returned by the STM32 for a command transaction
+/// Status byte returned by the STM32 for a command transaction.
 ///
-/// The ESP32 sends a [`RoutineCommand`] with `write_read` and reads
-/// this one-byte status in the same transaction. Timeout, I/O, or no
-/// response is handled by the ESP32 side. Not represented by this `enum`
+/// The ESP32 sends a [`RoutineCommand`] with `write_read` and reads this
+/// one-byte status in the same transaction. Timeout, I/O, or no response is
+/// handled by the ESP32 side and is not represented by this enum.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandStatus {
