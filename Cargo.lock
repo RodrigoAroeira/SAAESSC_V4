@@ -681,7 +681,7 @@ dependencies = [
  "sdio-host",
  "static_assertions",
  "stm32-fmc",
- "stm32-metapac 16.0.0",
+ "stm32-metapac",
  "vcell",
  "volatile-register",
 ]
@@ -1830,7 +1830,7 @@ dependencies = [
  "libm",
  "panic-probe",
  "protocol",
- "stm32-metapac 21.0.0",
+ "stm32-metapac",
 ]
 
 [[package]]
@@ -1847,16 +1847,6 @@ name = "stm32-metapac"
 version = "16.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc520f60f6653a32479a95b9180b33908f0cbbdf106609465ee7dea98f4f5b37"
-dependencies = [
- "cortex-m",
- "cortex-m-rt",
-]
-
-[[package]]
-name = "stm32-metapac"
-version = "21.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e74b78632cea498cfb28386a29f8bfae7476d6570a78733eb5fecbee66c2f4ce"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
