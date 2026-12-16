@@ -81,11 +81,11 @@ hil: ## On-hardware suite (needs tests/run_all from the port)
 	@test -x tests/run_all || { echo "missing tests/run_all - HIL suite not ported yet"; exit 1; }
 	ESP_IP=$(ESP_IP) tests/run_all
 
-test: ## Host tests for the shared protocol crate
-	cargo test -p protocol --all-features
+test: ## Host tests for the shared protocol and link crates
+	cargo test -p protocol -p link --all-features
 
-lint: ## Clippy on the host-testable crate only
-	cargo clippy -p protocol --all-targets --all-features
+lint: ## Clippy on the host-testable crates only
+	cargo clippy -p protocol -p link --all-targets --all-features
 
 fmt: ## Format the workspace
 	cargo fmt --all

@@ -29,7 +29,7 @@ use esp_idf_svc::hal::usb_serial::UsbSerialDriver;
 use protocol::RoutineCommand;
 
 use crate::hub::TelemetryHub;
-use crate::i2c_bus::{self, CommandResult, SharedI2c};
+use crate::i2c_bus::{self, SharedI2c};
 use crate::state::{RunState, Terminal};
 
 const MAX_COMMAND_LINE: usize = 512;
@@ -349,7 +349,7 @@ fn handle_command(
             Ok(command) => {
                 let result = i2c_bus::send_command(bus, &command);
 
-                if result == CommandResult::Accepted {
+                if result.is_accepted() {
                     // Only an accepted routine replaces the active run. A
                     // rejected command must not preempt it or clear its samples.
                     end_active_run(hub, state, transport)?;

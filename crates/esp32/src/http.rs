@@ -4,11 +4,10 @@ use embedded_svc::http::Headers;
 use esp_idf_svc::http::Method;
 use esp_idf_svc::http::server::{Configuration as ServerConfig, EspHttpServer};
 use esp_idf_svc::io::{Read, Write};
-use protocol::RoutineCommand;
+use protocol::{CommandStatus, RoutineCommand};
 
-use crate::hub::TelemetryHub;
 use crate::i2c_bus::{self, CommandResult, SharedI2c};
-use crate::state::RunState;
+use crate::state::{RunState, Terminal};
 
 const MAX_BODY: usize = 256;
 const RESP_ACCEPTED: &[u8] = br#"{"status": "FORWARD_SUCCESS"}"#;
@@ -16,11 +15,7 @@ const RESP_BUSY: &[u8] = br#"{"status": "BUSY"}"#;
 const RESP_INVALID: &[u8] = br#"{"status": "INVALID"}"#;
 const RESP_IO: &[u8] = br#"{"status": "IO_ERROR"}"#;
 
-pub fn start(
-    bus: SharedI2c,
-    hub: Arc<TelemetryHub>,
-    state: Arc<RunState>,
-) -> anyhow::Result<EspHttpServer<'static>> {
+pub fn start(bus: SharedI2c, state: Arc<RunState>) -> anyhow::Result<EspHttpServer<'static>> {
     let mut server = EspHttpServer::new(&ServerConfig {
         // JSON parsing needs more stack than the default handler stack.
         stack_size: 10240,
@@ -47,13 +42,18 @@ pub fn start(
         };
 
         let payload = match i2c_bus::send_command(&bus, &command) {
-            CommandResult::Accepted => {
-                hub.clear();
-                state.start(Some(matches!(command, RoutineCommand::Eis { .. })));
+            CommandResult::Status(CommandStatus::Accepted) => {
+                // End the previous run without clearing its queued telemetry.
+                // The serial host link flushes that telemetry and emits the
+                // single `end` on its next pass.
+                state.restart(
+                    Some(matches!(command, RoutineCommand::Eis { .. })),
+                    Terminal::Aborted,
+                );
                 RESP_ACCEPTED
             }
-            CommandResult::Busy => RESP_BUSY,
-            CommandResult::Invalid => RESP_INVALID,
+            CommandResult::Status(CommandStatus::Busy) => RESP_BUSY,
+            CommandResult::Status(CommandStatus::Invalid) => RESP_INVALID,
             CommandResult::Io => RESP_IO,
         };
 

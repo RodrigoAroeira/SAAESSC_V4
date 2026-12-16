@@ -35,7 +35,7 @@ fn main() -> anyhow::Result<()> {
     let hub = Arc::new(hub::TelemetryHub::default());
     let state = Arc::new(state::RunState::new());
 
-    let server = http::start(bus.clone(), hub.clone(), state.clone())?;
+    let server = http::start(bus.clone(), state.clone())?;
 
     let poll_bus = bus.clone();
     let poll_hub = hub.clone();

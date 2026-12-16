@@ -15,7 +15,7 @@ use esp_idf_svc::hal::delay::TickType;
 use esp_idf_svc::hal::gpio::AnyIOPin;
 use esp_idf_svc::hal::i2c::{I2c, I2cConfig, I2cDriver};
 use esp_idf_svc::hal::units::FromValueType;
-use protocol::{CommandStatus, LineAssembler, POLL_CHUNK, RoutineCommand};
+use protocol::{LineAssembler, POLL_CHUNK, RoutineCommand};
 
 use crate::hub::TelemetryHub;
 use crate::state::RunState;
@@ -52,28 +52,8 @@ pub fn open(
 
 /// Outcome of forwarding one command to the STM32.
 ///
-/// The first three variants are status bytes returned by the slave. `Io` means
-/// the transaction failed locally (bus lock, timeout, missing or unknown byte)
-/// and is not a STM32 status.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CommandResult {
-    Accepted,
-    Busy,
-    Invalid,
-    Io,
-}
-
-impl CommandResult {
-    /// Host-facing status name used by the serial and HTTP front ends.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Accepted => "FORWARD_SUCCESS",
-            Self::Busy => "BUSY",
-            Self::Invalid => "INVALID",
-            Self::Io => "IO_ERROR",
-        }
-    }
-}
+/// Re-exported from `link` so the status mapping is host-testable.
+pub use link::CommandResult;
 
 /// Sends a 24-byte [`RoutineCommand`] and returns the typed command result.
 pub fn send_command(bus: &SharedI2c, cmd: &RoutineCommand) -> CommandResult {
@@ -90,15 +70,11 @@ pub fn send_command(bus: &SharedI2c, cmd: &RoutineCommand) -> CommandResult {
         return CommandResult::Io;
     }
 
-    match CommandStatus::try_from(status[0]) {
-        Ok(CommandStatus::Accepted) => CommandResult::Accepted,
-        Ok(CommandStatus::Busy) => CommandResult::Busy,
-        Ok(CommandStatus::Invalid) => CommandResult::Invalid,
-        Err(_) => {
-            log::warn!("unknown command status byte 0x{:02x}", status[0]);
-            CommandResult::Io
-        }
+    let result = CommandResult::from_status_byte(status[0]);
+    if result == CommandResult::Io {
+        log::warn!("unknown command status byte 0x{:02x}", status[0]);
     }
+    result
 }
 
 /// Polls the STM32 slave forever and feeds parsed lines into [`TelemetryHub`].

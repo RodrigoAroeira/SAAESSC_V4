@@ -86,9 +86,9 @@ Line-oriented host link:
   - `BUSY` — rejected (`0xB0`); a routine is already running. The active run is not preempted and its telemetry is kept.
   - `INVALID` — rejected (`0xB1`); bad packet/parameters.
   - `IO_ERROR` — local I2C failure/timeout, or an unknown status byte; not a STM32 status.
-- HTTP `POST /api/run-test` returns the same status strings.
+- HTTP `POST /api/run-test` returns the same status strings. An accepted HTTP command ends the previous run; the serial link flushes its queued telemetry and emits the single `end`.
 - Telemetry: `current voltage time_ms` (or with `frequency_hz` for EIS)
-- `end` marks run termination (`{"command":"abort"}` or `end` to abort)
+- `end` marks run termination (`{"command":"abort"}` or `end` to abort; otherwise 3 s telemetry silence)
 
 Example payloads: `tests/test_obj*.json`. Serial HIL test:
 
@@ -98,7 +98,7 @@ python3 tests/test_serial.py --port /dev/ttyACM0
 
 ## Notes
 
-- `make check` runs host-side format/lint/tests for `protocol` (no hardware required).
+- `make check` runs host-side format/lint/tests for `protocol` and `link` (no hardware required).
 - DAQ timing/sampling parity with V3 is still pending validation before characterization/HIL sign-off.
 
 ## Acknowledgments

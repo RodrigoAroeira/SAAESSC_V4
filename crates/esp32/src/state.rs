@@ -1,56 +1,27 @@
 //! Run state shared by the host link and the I2C receiver.
 //!
 //! v0 has no completion frame from the measurement firmware. The gateway marks
-//! a run finished on an explicit host stop or after telemetry goes quiet.
+//! a run finished on an explicit host stop or after telemetry goes quiet. The
+//! pure state machine lives in `link::RunMachine`; this wrapper supplies a
+//! monotonic millisecond clock and a std mutex.
 
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
+use link::RunMachine;
+pub use link::{Snapshot, Terminal};
 use protocol::Telemetry;
 
-/// Telemetry quiet period that ends a run.
-pub const TELEMETRY_TIMEOUT: Duration = Duration::from_millis(3_000);
+static CLOCK_START: OnceLock<Instant> = OnceLock::new();
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Terminal {
-    Aborted,
-    Timeout,
-}
-
-impl Terminal {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Aborted => "ABORTED",
-            Self::Timeout => "TIMEOUT",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Snapshot {
-    pub running: bool,
-    pub samples: u64,
-    pub idle_samples: u64,
-    pub elapsed_ms: u64,
-    pub last_error: Option<&'static str>,
-    pub terminal: Option<Terminal>,
-}
-
-struct Inner {
-    running: bool,
-    samples: u64,
-    idle_samples: u64,
-    started: Instant,
-    last_sample: Instant,
-    last_error: Option<&'static str>,
-    terminal: Option<Terminal>,
-    end_pending: bool,
-    expects_frequency: Option<bool>,
+fn now_ms() -> u64 {
+    let start = CLOCK_START.get_or_init(Instant::now);
+    start.elapsed().as_millis() as u64
 }
 
 /// Thread-safe run state.
 pub struct RunState {
-    inner: Mutex<Inner>,
+    inner: Mutex<RunMachine>,
 }
 
 impl Default for RunState {
@@ -61,140 +32,91 @@ impl Default for RunState {
 
 impl RunState {
     pub fn new() -> Self {
-        let now = Instant::now();
-
         Self {
-            inner: Mutex::new(Inner {
-                running: false,
-                samples: 0,
-                idle_samples: 0,
-                started: now,
-                last_sample: now,
-                last_error: None,
-                terminal: None,
-                end_pending: false,
-                expects_frequency: None,
-            }),
+            inner: Mutex::new(RunMachine::new(now_ms())),
         }
     }
 
     /// Arms a capture, replacing any previous run.
     ///
-    /// `expects_frequency` tells the receiver whether the active routine is
-    /// EIS: `Some(true)` requires a frequency field, `Some(false)` rejects one,
-    /// and `None` accepts either shape.
+    /// [`Self::restart`] should be used when replacing an active run: it keeps
+    /// the pending terminal `end` for the host link to emit.
     pub fn start(&self, expects_frequency: Option<bool>) {
-        let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        let now = Instant::now();
+        let now = now_ms();
+        self.inner
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .start(expects_frequency, now);
+    }
 
-        inner.running = true;
-        inner.samples = 0;
-        inner.started = now;
-        inner.last_sample = now;
-        inner.last_error = None;
-        inner.terminal = None;
-        inner.end_pending = false;
-        inner.expects_frequency = expects_frequency;
+    /// Ends the active run and arms a replacement without losing its `end`.
+    ///
+    /// Used by the HTTP front end, which has no serial writer of its own. The
+    /// host link emits the queued `end` on its next pass.
+    pub fn restart(&self, expects_frequency: Option<bool>, reason: Terminal) -> bool {
+        let now = now_ms();
+        self.inner
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .restart(expects_frequency, reason, now)
     }
 
     /// Records a parsed sample and reports whether it belongs to the active run.
-    ///
-    /// Samples received while idle are counted and dropped. A sample whose
-    /// shape does not match the active routine is rejected and recorded as the
-    /// last error.
     pub fn record_sample(&self, sample: &Telemetry) -> bool {
-        let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-
-        if !inner.running {
-            inner.idle_samples = inner.idle_samples.saturating_add(1);
-            return false;
-        }
-
         let (_, _, _, frequency_hz) = sample.sample();
-
-        if let Some(expects_frequency) = inner.expects_frequency
-            && frequency_hz.is_some() != expects_frequency
-        {
-            inner.last_error = Some("telemetry shape does not match routine");
-            return false;
-        }
-
-        inner.samples = inner.samples.saturating_add(1);
-        inner.last_sample = Instant::now();
-
-        true
+        let now = now_ms();
+        self.inner
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .record_sample(frequency_hz.is_some(), now)
     }
 
     pub fn note_error(&self, error: &'static str) {
         self.inner
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .last_error = Some(error);
+            .note_error(error);
     }
 
     /// Stops an active run and queues exactly one `end` marker.
-    ///
-    /// Returns `true` when this call stopped the run.
     pub fn stop(&self, reason: Terminal) -> bool {
-        let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-
-        if !inner.running {
-            return false;
-        }
-
-        inner.running = false;
-        inner.terminal = Some(reason);
-        inner.end_pending = true;
-
-        true
+        self.inner
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .stop(reason)
     }
 
-    /// Returns and clears a queued terminal marker.
+    /// Returns and clears one queued terminal marker.
     ///
     /// The host link turns this into the single `end\n` line of a run.
     pub fn take_end(&self) -> Option<Terminal> {
-        let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-
-        if !inner.end_pending {
-            return None;
-        }
-
-        inner.end_pending = false;
-        inner.terminal
+        self.inner
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take_end()
     }
 
-    /// Stops a silent run after [`TELEMETRY_TIMEOUT`].
+    /// Stops a silent run after the 3 s telemetry quiet period.
     pub fn poll(&self) -> Option<Terminal> {
-        let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-
-        if !inner.running || inner.last_sample.elapsed() < TELEMETRY_TIMEOUT {
-            return None;
-        }
-
-        inner.running = false;
-        inner.terminal = Some(Terminal::Timeout);
-        inner.end_pending = true;
-
-        Some(Terminal::Timeout)
+        let now = now_ms();
+        self.inner
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .poll(now, link::TELEMETRY_TIMEOUT_MS)
     }
 
     pub fn is_running(&self) -> bool {
         self.inner
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .running
+            .is_running()
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        let inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-
-        Snapshot {
-            running: inner.running,
-            samples: inner.samples,
-            idle_samples: inner.idle_samples,
-            elapsed_ms: inner.started.elapsed().as_millis() as u64,
-            last_error: inner.last_error,
-            terminal: inner.terminal,
-        }
+        let now = now_ms();
+        self.inner
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .snapshot(now)
     }
 }

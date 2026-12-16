@@ -13,6 +13,7 @@ native-usb = []
 anyhow.workspace = true
 embedded-svc = "0.29"
 esp-idf-svc = "0.53.0"
+link.workspace = true
 log.workspace = true
 protocol = { workspace = true, features = ["json"] }
 
