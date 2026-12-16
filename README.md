@@ -81,7 +81,12 @@ curl -sS -X POST http://192.168.4.1/api/run-test \
 Line-oriented host link:
 
 - `Ping` -> `Pong`
-- JSON `RoutineCommand` -> `{"status": "FORWARD_SUCCESS"}` / error status
+- JSON `RoutineCommand` -> one of:
+  - `FORWARD_SUCCESS` — accepted (`0xA5`); the routine started.
+  - `BUSY` — rejected (`0xB0`); a routine is already running. The active run is not preempted and its telemetry is kept.
+  - `INVALID` — rejected (`0xB1`); bad packet/parameters.
+  - `IO_ERROR` — local I2C failure/timeout, or an unknown status byte; not a STM32 status.
+- HTTP `POST /api/run-test` returns the same status strings.
 - Telemetry: `current voltage time_ms` (or with `frequency_hz` for EIS)
 - `end` marks run termination (`{"command":"abort"}` or `end` to abort)
 

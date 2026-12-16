@@ -2,7 +2,7 @@
 //!
 //! All communication with the STM32 runs over this single I2C bus:
 //! - Commands: `write_read` sends the 24-byte [`RoutineCommand`] packet and
-//!   reads back [`ACK_BYTE`] (`0xA5`) in one repeated-start transaction.
+//!   reads back one [`CommandStatus`] byte in one repeated-start transaction.
 //! - Telemetry: a background worker polls the slave in `POLL_CHUNK`-sized
 //!   reads for pending ASCII lines (`current voltage time_ms[_freq]\n`),
 //!   ignoring `0x00` idle padding bytes.
@@ -15,7 +15,7 @@ use esp_idf_svc::hal::delay::TickType;
 use esp_idf_svc::hal::gpio::AnyIOPin;
 use esp_idf_svc::hal::i2c::{I2c, I2cConfig, I2cDriver};
 use esp_idf_svc::hal::units::FromValueType;
-use protocol::{ACK_BYTE, LineAssembler, POLL_CHUNK, RoutineCommand};
+use protocol::{CommandStatus, LineAssembler, POLL_CHUNK, RoutineCommand};
 
 use crate::hub::TelemetryHub;
 use crate::state::RunState;
@@ -50,20 +50,55 @@ pub fn open(
     Ok(Arc::new(Mutex::new(driver)))
 }
 
-/// Sends a 24-byte [`RoutineCommand`] and verifies the [`ACK_BYTE`] response.
-pub fn send_command(bus: &SharedI2c, cmd: &RoutineCommand) -> bool {
+/// Outcome of forwarding one command to the STM32.
+///
+/// The first three variants are status bytes returned by the slave. `Io` means
+/// the transaction failed locally (bus lock, timeout, missing or unknown byte)
+/// and is not a STM32 status.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandResult {
+    Accepted,
+    Busy,
+    Invalid,
+    Io,
+}
+
+impl CommandResult {
+    /// Host-facing status name used by the serial and HTTP front ends.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "FORWARD_SUCCESS",
+            Self::Busy => "BUSY",
+            Self::Invalid => "INVALID",
+            Self::Io => "IO_ERROR",
+        }
+    }
+}
+
+/// Sends a 24-byte [`RoutineCommand`] and returns the typed command result.
+pub fn send_command(bus: &SharedI2c, cmd: &RoutineCommand) -> CommandResult {
     let Ok(mut driver) = bus.lock() else {
-        return false;
+        return CommandResult::Io;
     };
 
     let packet = cmd.encode();
-    let mut ack = [0u8; 1];
+    let mut status = [0u8; 1];
     let timeout = TickType::from(IO_TIMEOUT).0;
 
-    matches!(
-        driver.write_read(SLAVE_ADDRESS, &packet, &mut ack, timeout),
-        Ok(()) if ack[0] == ACK_BYTE
-    )
+    if let Err(error) = driver.write_read(SLAVE_ADDRESS, &packet, &mut status, timeout) {
+        log::warn!("command write_read failed: {error:?}");
+        return CommandResult::Io;
+    }
+
+    match CommandStatus::try_from(status[0]) {
+        Ok(CommandStatus::Accepted) => CommandResult::Accepted,
+        Ok(CommandStatus::Busy) => CommandResult::Busy,
+        Ok(CommandStatus::Invalid) => CommandResult::Invalid,
+        Err(_) => {
+            log::warn!("unknown command status byte 0x{:02x}", status[0]);
+            CommandResult::Io
+        }
+    }
 }
 
 /// Polls the STM32 slave forever and feeds parsed lines into [`TelemetryHub`].

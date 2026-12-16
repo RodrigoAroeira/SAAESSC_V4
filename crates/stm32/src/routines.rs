@@ -1,12 +1,14 @@
 //! Supercapacitor characterization routines (`test_routines_handler.c`).
 
+use core::sync::atomic::Ordering;
+
 use defmt::info;
 use embassy_time::{Duration, Instant, Ticker, Timer};
 use protocol::{RoutineCommand, Telemetry};
 
 use crate::adc::SharedAdc;
 use crate::gpio::{FrontEndGpio, OperationMode};
-use crate::i2c_slave::{COMMAND_CHANNEL, TelemetryTxQueue};
+use crate::i2c_slave::{RUNNING, TelemetryTxQueue};
 use crate::signal_generator::{SignalGenerator, WaveformType};
 
 const WAVE_SAMPLES: usize = 256;
@@ -37,6 +39,7 @@ impl<'d> RoutineRunner<'d> {
     }
 
     pub async fn run(&mut self, command: RoutineCommand) {
+        RUNNING.store(true, Ordering::Release);
         self.tx_queue.clear();
 
         match command {
@@ -97,11 +100,8 @@ impl<'d> RoutineRunner<'d> {
 
         self.gpio.enable_output(false);
         self.siggen.stop();
+        RUNNING.store(false, Ordering::Release);
         info!("Routine finished");
-    }
-
-    fn interrupted() -> bool {
-        !COMMAND_CHANNEL.is_empty()
     }
 
     fn emit(&self, start: Instant, frequency_hz: Option<f32>) {
@@ -150,10 +150,6 @@ impl<'d> RoutineRunner<'d> {
         let started = Instant::now();
 
         for i in 0..num_frequencies {
-            if Self::interrupted() {
-                break;
-            }
-
             let freq = min_freq_hz + step * (i as f32);
             let sample_period_us = ((1_000_000.0 / (freq * (EIS_SAMPLES as f32))) as u64).max(50);
             let mut ticker = Ticker::every(Duration::from_micros(sample_period_us));
@@ -163,9 +159,6 @@ impl<'d> RoutineRunner<'d> {
             // 5 complete periods of `EIS_SAMPLES` points each (`Get_Periods() < 5`)
             let total_steps = 5 * EIS_SAMPLES;
             for step_idx in 0..total_steps {
-                if Self::interrupted() {
-                    return;
-                }
                 self.siggen.write_ch1(self.wave_buf[step_idx % EIS_SAMPLES]);
                 self.emit(started, Some(freq));
                 ticker.next().await;
@@ -212,9 +205,6 @@ impl<'d> RoutineRunner<'d> {
 
         for _cycle in 0..cycles {
             for idx in 0..WAVE_SAMPLES {
-                if Self::interrupted() {
-                    return;
-                }
                 self.siggen.write_ch1(self.wave_buf[idx]);
                 self.emit(started, None);
                 ticker.next().await;
@@ -257,10 +247,6 @@ impl<'d> RoutineRunner<'d> {
 
         for _cycle in 0..cycles {
             loop {
-                if Self::interrupted() {
-                    return;
-                }
-
                 let v_sc = self.adc.latest().voltage_v;
 
                 if charging && v_sc >= max_voltage_v {
@@ -319,10 +305,6 @@ impl<'d> RoutineRunner<'d> {
         let mut discharge_started: Option<Instant> = None;
 
         loop {
-            if Self::interrupted() {
-                return;
-            }
-
             let v_sc = self.adc.latest().voltage_v;
 
             if charging && v_sc >= max_voltage_v {

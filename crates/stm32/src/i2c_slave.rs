@@ -5,12 +5,16 @@
 //!
 //! Matches `crates/esp32/src/i2c_bus.rs`:
 //! - Master `write_read` writes a 24-byte [`RoutineCommand`] and reads 1 byte
-//!   ([`ACK_BYTE`] = `0xA5` when decoded cleanly).
+//!   ([`CommandStatus`]: `Accepted`, `Busy`, or `Invalid`).
 //! - Master `read` drains up to 64 bytes of queued ASCII telemetry lines,
 //!   padded with `0x00` when fewer bytes are pending.
+//!
+//! A valid command received while a routine is running is rejected with
+//! `Busy`; it is never enqueued and never preempts the active routine.
 
 use core::cell::RefCell;
 use core::fmt::Write as _;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use cortex_m::peripheral::NVIC;
 use defmt::{info, warn};
@@ -22,9 +26,15 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use heapless::{Deque, String};
-use protocol::{ACK_BYTE, MAX_LINE, PACKET_LEN, RoutineCommand, Telemetry};
+use protocol::{CommandStatus, MAX_LINE, PACKET_LEN, RoutineCommand, Telemetry};
 
 pub const SLAVE_ADDRESS: u8 = 0x42;
+
+/// True while `RoutineRunner` is executing a measurement routine.
+///
+/// The I2C event IRQ reads this to reject new commands with `Busy` instead of
+/// enqueueing them and preempting the active run.
+pub static RUNNING: AtomicBool = AtomicBool::new(false);
 
 const TX_QUEUE_CAPACITY: usize = 512;
 
@@ -91,7 +101,10 @@ impl TelemetryTxQueue {
 struct SlaveState {
     rx_buf: [u8; PACKET_LEN],
     rx_len: usize,
-    ack_pending: bool,
+    /// Status byte reserved for the read phase of a command transaction.
+    ///
+    /// `None` means the next telemetry read serves bytes from `TX_BYTES`.
+    pending_status: Option<CommandStatus>,
 }
 
 impl SlaveState {
@@ -99,7 +112,7 @@ impl SlaveState {
         Self {
             rx_buf: [0; PACKET_LEN],
             rx_len: 0,
-            ack_pending: false,
+            pending_status: None,
         }
     }
 }
@@ -167,7 +180,14 @@ pub fn on_event_irq() {
         SLAVE_STATE.lock(|st| {
             let mut st = st.borrow_mut();
             if !sr2.tra() {
+                // Start of a command write: reset RX and drop any status left
+                // over from a transaction that never had a read phase.
                 st.rx_len = 0;
+                st.pending_status = None;
+            } else if st.rx_len > 0 && st.rx_len != PACKET_LEN {
+                // Truncated write followed by a read: answer Invalid in the
+                // read phase instead of serving telemetry bytes.
+                st.pending_status = Some(CommandStatus::Invalid);
             }
         });
     }
@@ -183,44 +203,48 @@ pub fn on_event_irq() {
                 st.rx_len += 1;
 
                 if st.rx_len == PACKET_LEN {
-                    match RoutineCommand::decode(st.rx_buf) {
-                        Ok(routine) => {
-                            while COMMAND_CHANNEL.try_receive().is_ok() {}
-                            let _ = COMMAND_CHANNEL.try_send(routine);
-                            st.ack_pending = true;
+                    st.pending_status = Some(match RoutineCommand::decode(st.rx_buf) {
+                        Ok(routine)
+                            if !RUNNING.load(Ordering::Acquire)
+                                && COMMAND_CHANNEL.try_send(routine).is_ok() =>
+                        {
+                            CommandStatus::Accepted
                         }
-                        Err(_) => {
-                            st.ack_pending = false;
-                        }
-                    }
+                        Ok(_) => CommandStatus::Busy,
+                        Err(_) => CommandStatus::Invalid,
+                    });
                 }
             } else {
-                st.ack_pending = false;
+                st.pending_status = Some(CommandStatus::Invalid);
             }
         });
     }
 
-    // Transmit buffer empty (EV3 / EV3-1).
-    if sr1.txe() {
+    // Transmit buffer empty (EV3 / EV3-1). Only serve bytes while the slave is
+    // actually transmitting; this keeps a status reply separate from telemetry.
+    if sr1.txe() && i2c.sr2().read().tra() {
         let out = SLAVE_STATE.lock(|st| {
             let mut st = st.borrow_mut();
-            if st.ack_pending {
-                st.ack_pending = false;
-                ACK_BYTE
-            } else {
-                pop_tx_byte()
-            }
+            st.pending_status
+                .take()
+                .map_or_else(pop_tx_byte, |status| status as u8)
         });
         i2c.dr().write(|w| w.set_dr(out));
     }
 
-    // Stop condition detected at end of master write (EV4): clear STOPF by
-    // reading SR1 (done above) and writing CR1.
+    // Stop condition detected (EV4): clear STOPF by reading SR1 (done above)
+    // and writing CR1.
     if sr1.stopf() {
         SLAVE_STATE.lock(|st| {
             let mut st = st.borrow_mut();
-            if st.rx_len > 0 && st.rx_len != PACKET_LEN {
-                st.ack_pending = false;
+            if st.rx_len > 0 {
+                if st.rx_len != PACKET_LEN {
+                    st.pending_status = Some(CommandStatus::Invalid);
+                } else if st.pending_status.is_some() {
+                    // Complete write without a read phase: do not leak a status
+                    // byte into the next telemetry read.
+                    st.pending_status = None;
+                }
             }
             st.rx_len = 0;
         });
@@ -247,7 +271,7 @@ pub fn on_error_irq() {
         SLAVE_STATE.lock(|st| {
             let mut st = st.borrow_mut();
             st.rx_len = 0;
-            st.ack_pending = false;
+            st.pending_status = None;
         });
     }
 }

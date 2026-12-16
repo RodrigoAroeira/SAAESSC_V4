@@ -7,12 +7,14 @@ use esp_idf_svc::io::{Read, Write};
 use protocol::RoutineCommand;
 
 use crate::hub::TelemetryHub;
-use crate::i2c_bus::{self, SharedI2c};
+use crate::i2c_bus::{self, CommandResult, SharedI2c};
 use crate::state::RunState;
 
 const MAX_BODY: usize = 256;
-const RESP_OK: &[u8] = br#"{"status": "FORWARD_SUCCESS"}"#;
-const RESP_FAIL: &[u8] = br#"{"status": "FORWARD_FAIL"}"#;
+const RESP_ACCEPTED: &[u8] = br#"{"status": "FORWARD_SUCCESS"}"#;
+const RESP_BUSY: &[u8] = br#"{"status": "BUSY"}"#;
+const RESP_INVALID: &[u8] = br#"{"status": "INVALID"}"#;
+const RESP_IO: &[u8] = br#"{"status": "IO_ERROR"}"#;
 
 pub fn start(
     bus: SharedI2c,
@@ -29,29 +31,32 @@ pub fn start(
         let len = req.content_len().unwrap_or(0) as usize;
 
         if len == 0 || len > MAX_BODY {
-            req.into_status_response(413)?.write_all(RESP_FAIL)?;
+            req.into_status_response(413)?.write_all(RESP_INVALID)?;
             return Ok(());
         }
 
         let mut body = vec![0u8; len];
         req.read_exact(&mut body)?;
 
-        let ok = std::str::from_utf8(&body)
+        let Some(command) = std::str::from_utf8(&body)
             .ok()
             .and_then(|text| RoutineCommand::from_json(text).ok())
-            .map(|cmd| {
-                let forwarded = i2c_bus::send_command(&bus, &cmd);
+        else {
+            req.into_ok_response()?.write_all(RESP_INVALID)?;
+            return Ok(());
+        };
 
-                if forwarded {
-                    hub.clear();
-                    state.start(Some(matches!(cmd, RoutineCommand::Eis { .. })));
-                }
+        let payload = match i2c_bus::send_command(&bus, &command) {
+            CommandResult::Accepted => {
+                hub.clear();
+                state.start(Some(matches!(command, RoutineCommand::Eis { .. })));
+                RESP_ACCEPTED
+            }
+            CommandResult::Busy => RESP_BUSY,
+            CommandResult::Invalid => RESP_INVALID,
+            CommandResult::Io => RESP_IO,
+        };
 
-                forwarded
-            })
-            .unwrap_or(false);
-
-        let payload = if ok { RESP_OK } else { RESP_FAIL };
         req.into_ok_response()?.write_all(payload)?;
 
         Ok(())

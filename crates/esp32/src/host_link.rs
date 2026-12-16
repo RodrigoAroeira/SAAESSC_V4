@@ -29,7 +29,7 @@ use esp_idf_svc::hal::usb_serial::UsbSerialDriver;
 use protocol::RoutineCommand;
 
 use crate::hub::TelemetryHub;
-use crate::i2c_bus::{self, SharedI2c};
+use crate::i2c_bus::{self, CommandResult, SharedI2c};
 use crate::state::{RunState, Terminal};
 
 const MAX_COMMAND_LINE: usize = 512;
@@ -347,23 +347,17 @@ fn handle_command(
         }
         _ => match RoutineCommand::from_json(text) {
             Ok(command) => {
-                // A new routine replaces any active run. End it first so the
-                // samples it already queued are not mistaken for the new run.
-                end_active_run(hub, state, transport)?;
+                let result = i2c_bus::send_command(bus, &command);
 
-                let forwarded = i2c_bus::send_command(bus, &command);
-
-                if forwarded {
+                if result == CommandResult::Accepted {
+                    // Only an accepted routine replaces the active run. A
+                    // rejected command must not preempt it or clear its samples.
+                    end_active_run(hub, state, transport)?;
                     hub.clear();
                     state.start(Some(matches!(command, RoutineCommand::Eis { .. })));
                 }
 
-                let status = if forwarded {
-                    "FORWARD_SUCCESS"
-                } else {
-                    "FORWARD_FAIL"
-                };
-                let response = format!("{{\"status\": \"{status}\"}}\n");
+                let response = format!("{{\"status\": \"{}\"}}\n", result.as_str());
                 transport.write_all(response.as_bytes())?;
             }
             Err(_) => transport.write_all(b"{\"status\": \"BAD_JSON\"}\n")?,

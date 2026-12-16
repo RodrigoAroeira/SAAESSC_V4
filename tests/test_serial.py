@@ -92,7 +92,7 @@ def label(text: str) -> str:
 def status_color(status: str) -> str:
     if status == "FORWARD_SUCCESS":
         return Color.GREEN
-    if status == "FORWARD_FAIL":
+    if status in {"BUSY", "INVALID", "IO_ERROR"}:
         return Color.YELLOW
     return Color.RED
 
@@ -299,7 +299,9 @@ def run_case(
 ) -> Result:
     if case.expected is None:
         allowed = (
-            {"FORWARD_SUCCESS"} if expect_success else {"FORWARD_SUCCESS", "FORWARD_FAIL"}
+            {"FORWARD_SUCCESS"}
+            if expect_success
+            else {"FORWARD_SUCCESS", "BUSY", "INVALID", "IO_ERROR"}
         )
     else:
         allowed = {case.expected}
@@ -370,9 +372,9 @@ def main() -> int:
         print(dim(f"      {case.name}: {case.source}  ->  ") + label(case.label))
     print(info("[*] Timeout: ") + paint(f"{args.timeout:g}s per case", Color.CYAN))
     if args.expect_success:
-        print(warn("[*] Mode: requiring FORWARD_SUCCESS (target MCU must answer ACKs)"))
+        print(warn("[*] Mode: requiring FORWARD_SUCCESS (target MCU must accept)"))
     else:
-        print(info("[*] Mode: accepting FORWARD_SUCCESS or FORWARD_FAIL"))
+        print(info("[*] Mode: accepting FORWARD_SUCCESS / BUSY / INVALID / IO_ERROR"))
 
     try:
         console = Console(port, args.baud, args.raw_log, args.verbose)
