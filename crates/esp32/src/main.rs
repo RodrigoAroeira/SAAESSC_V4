@@ -23,17 +23,14 @@ fn main() -> anyhow::Result<()> {
 
     let wifi = wifi::start_ap(peripherals.modem, sys_loop, nvs)?;
 
-    // Lab wiring not recorded yet: fail fast until SDA/SCL are set.
-    #[cfg(not(doc))]
-    compile_error!(
-        "Set I2C SDA/SCL pins in crates/esp32/src/main.rs (from lab wiring) before building."
-    );
+    // Recovered V3 wiring on classic ESP32: SDA=GPIO21, SCL=GPIO22.
+    // ESP32-S3 has no GPIO22, so its SCL is GPIO18; SDA stays GPIO21.
+    #[cfg(esp32)]
+    let scl = peripherals.pins.gpio22.into();
+    #[cfg(esp32s3)]
+    let scl = peripherals.pins.gpio18.into();
 
-    let bus = i2c_bus::open(
-        peripherals.i2c0,
-        peripherals.pins.gpio21.into(),
-        peripherals.pins.gpio18.into(),
-    )?;
+    let bus = i2c_bus::open(peripherals.i2c0, peripherals.pins.gpio21.into(), scl)?;
 
     let hub = Arc::new(hub::TelemetryHub::default());
     let state = Arc::new(state::RunState::new());

@@ -26,7 +26,7 @@ V4 is a Rust rewrite of V3. The system is split across two MCUs with a shared wi
 - Single I2C bus: ESP32 master / STM32 slave (`0x42`, 100 kHz).
 - Command: ESP32 `write_read` sends a 24-byte `RoutineCommand` and reads a 1-byte status (`Accepted=0xA5`, `Busy=0xB0`, `Invalid=0xB1`).
 - Telemetry: ESP32 polls 64-byte chunks; STM32 returns ASCII lines (`current voltage time_ms[_freq]`, padded with `0x00`).
-- Before building ESP32, set the real I2C SDA/SCL pins in `crates/esp32/src/main.rs` (intentional `compile_error!` guard until lab wiring is confirmed).
+- ESP32 I2C pins: classic ESP32 (`CHIP=esp32`) uses V3-recovered SDA `GPIO21` / SCL `GPIO22`; the S3 build (`CHIP=s3`) uses SDA `GPIO21` / SCL `GPIO18`.
 
 ## How to Build & Flash
 
@@ -42,7 +42,8 @@ V4 is a Rust rewrite of V3. The system is split across two MCUs with a shared wi
 ```sh
 make prepare          # install ESP targets (generates export-esp.sh)
 . ./export-esp.sh     # Linux/macOS
-make run CHIP=s3      # build + flash + monitor (CHIP=s3|esp32)
+make run              # V4 classic ESP32 (default CHIP=esp32)
+make run CHIP=s3      # ESP32-S3 build
 ```
 
 Useful targets: `make build`, `make flash`, `make monitor`, `make detect`, `make smoke`, `make check`.
@@ -60,7 +61,7 @@ cargo run --release   # flashes via probe-rs (STM32F103RE)
 ## How to Use
 
 1. Flash both MCUs with compatible firmware (same protocol).
-2. Wire ESP32 ↔ STM32 I2C (SDA/SCL + common GND) and set the ESP32 I2C pins.
+2. Wire ESP32 SDA/SCL to STM32 `PB7`/SDA and `PB6`/SCL with common GND. SDA is `GPIO21` on both chips; SCL is `GPIO22` on classic ESP32 and `GPIO18` on S3.
 3. Power the board. The ESP32 starts a Wi-Fi AP:
    - **SSID:** `comm-gateway`
    - **Password:** `optma-lab`

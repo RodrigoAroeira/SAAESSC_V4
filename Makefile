@@ -4,7 +4,7 @@
 # and rust-toolchain.toml from the working directory, never from the manifest
 # path. Host recipes stay at the root so the esp toolchain is not selected.
 
-CHIP ?= s3
+CHIP ?= esp32
 
 ifeq ($(CHIP),s3)
   TARGET        := xtensa-esp32s3-espidf
@@ -32,7 +32,7 @@ CARGO     := cd $(CRATE_DIR) && cargo
 help: ## Show this help
 	@awk 'BEGIN { FS = ":.*##"; printf "\nUsage:\n  make <target> [CHIP=s3|esp32] [PORT=/dev/ttyXXX]\n\nTargets:\n" } \
 	  /^[a-z0-9-]+:.*##/ { printf "  %-12s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
-	@printf "\n  CHIP default: s3 (%s)\n  PORT default: %s\n  ESP_IP: %s\n\n" "$(TARGET)" "$(PORT)" "$(ESP_IP)"
+	@printf "\n  CHIP default: %s (%s)\n  PORT default: %s\n  ESP_IP: %s\n\n" "$(CHIP)" "$(TARGET)" "$(PORT)" "$(ESP_IP)"
 
 prepare: ## Prepare environment for development
 	espup install -f export-esp.sh -t esp32,esp32s3

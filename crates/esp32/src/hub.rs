@@ -20,7 +20,7 @@ pub const HUB_CAPACITY: usize = 64;
 ///
 /// The counters describe the lifetime of the hub instance since creation
 /// (or last process start); they are not reset by [`TelemetryHub::clear`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HubStats {
     /// Number of samples currently waiting in the queue to be popped.
     pub queued: usize,

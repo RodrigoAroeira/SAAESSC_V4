@@ -21,4 +21,4 @@ embuild = { version = "0.33.7", features = ["espidf"] }
 
 # Chip cfgs are injected by esp-idf-sys, not declared by Cargo.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(esp32s3)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(esp32)', 'cfg(esp32s3)'] }
