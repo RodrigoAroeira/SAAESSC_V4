@@ -1,0 +1,101 @@
+# $\text{SAAES}^{\text{SC}}_{\text{V4}}$
+
+**Portable System for Automatic Acquisition of Electrical Signals for Supercapacitors**
+
+## Overview
+
+$\text{SAAES}^{\text{SC}}$ (*Portable System for Automatic Acquisition of Electrical Signals for Supercapacitors*) is an embedded instrumentation system for automated testing, data acquisition, and characterization of supercapacitors.
+
+V4 is a Rust rewrite of V3. The system is split across two MCUs with a shared wire protocol:
+
+- **ESP32** (gateway): Wi-Fi AP, HTTP API, USB/serial host link, I2C master.
+- **STM32F103RE** (measurement): signal generation, acquisition, and routine execution, I2C slave.
+
+## Repository Structure
+
+- `crates/protocol/`: Shared `no_std` wire protocol (24-byte commands, status, telemetry parsing).
+- `crates/esp32/`: ESP32 gateway firmware (`esp-idf-svc`).
+- `crates/stm32/`: STM32F103RE measurement firmware (`embassy-stm32`).
+- `tests/`: Serial/HIL scripts and JSON command fixtures (`test_obj*.json`).
+- `scripts/`: Helper scripts.
+- `Makefile`: Common build/flash/check commands.
+- `SAAESSC_V3/`: Legacy reference implementation.
+
+## Hardware & Communication
+
+- Single I2C bus: ESP32 master / STM32 slave (`0x42`, 100 kHz).
+- Command: ESP32 `write_read` sends a 24-byte `RoutineCommand` and reads a 1-byte status (`Accepted=0xA5`, `Busy=0xB0`, `Invalid=0xB1`).
+- Telemetry: ESP32 polls 64-byte chunks; STM32 returns ASCII lines (`current voltage time_ms[_freq]`, padded with `0x00`).
+- Before building ESP32, set the real I2C SDA/SCL pins in `crates/esp32/src/main.rs` (intentional `compile_error!` guard until lab wiring is confirmed).
+
+## How to Build & Flash
+
+### Prerequisites
+
+- Rust stable (`cargo`)
+- ESP32: [espup](https://github.com/esp-rs/espup), `espflash`, ESP-IDF toolchain (fetched by `embuild` on first build)
+- STM32: `thumbv7m-none-eabi` target and [`probe-rs`](https://probe.rs/) (ST-LINK)
+- Python 3 (for tests/scripts)
+
+### ESP32 (gateway)
+
+```sh
+make prepare          # install ESP targets (generates export-esp.sh)
+. ./export-esp.sh     # Linux/macOS
+make run CHIP=s3      # build + flash + monitor (CHIP=s3|esp32)
+```
+
+Useful targets: `make build`, `make flash`, `make monitor`, `make detect`, `make smoke`, `make check`.
+
+Windows: use WSL/Git Bash/MSYS2 for `make`. For a native shell, use the espup-generated PowerShell env script instead of `export-esp.sh`, and pass `PORT=COMx` / `PYTHON=python` (e.g. `make flash CHIP=s3 PORT=COM5 PYTHON=python`).
+
+### STM32 (measurement firmware)
+
+```sh
+rustup target add thumbv7m-none-eabi
+cd crates/stm32
+cargo run --release   # flashes via probe-rs (STM32F103RE)
+```
+
+## How to Use
+
+1. Flash both MCUs with compatible firmware (same protocol).
+2. Wire ESP32 ↔ STM32 I2C (SDA/SCL + common GND) and set the ESP32 I2C pins.
+3. Power the board. The ESP32 starts a Wi-Fi AP:
+   - **SSID:** `comm-gateway`
+   - **Password:** `optma-lab`
+   - **Gateway:** `http://192.168.4.1`
+4. Send a routine command.
+
+### HTTP
+
+```sh
+curl -sS -X POST http://192.168.4.1/api/run-test \
+  -H 'Content-Type: application/json' \
+  -d '{"test_type":"cv","vpp_mv":5000,"offset_mv":2500,"scan_rate_uv_s":15000,"cycles":3}'
+```
+
+### Serial (USB/UART)
+
+Line-oriented host link:
+
+- `Ping` -> `Pong`
+- JSON `RoutineCommand` -> `{"status": "FORWARD_SUCCESS"}` / error status
+- Telemetry: `current voltage time_ms` (or with `frequency_hz` for EIS)
+- `end` marks run termination (`{"command":"abort"}` or `end` to abort)
+
+Example payloads: `tests/test_obj*.json`. Serial HIL test:
+
+```sh
+python3 tests/test_serial.py --port /dev/ttyACM0
+```
+
+## Notes
+
+- `make check` runs host-side format/lint/tests for `protocol` (no hardware required).
+- DAQ timing/sampling parity with V3 is still pending validation before characterization/HIL sign-off.
+
+## Acknowledgments
+
+Developed as part of Scientific Initiation research at the **Federal University of Minas Gerais (UFMG)**.
+Supported by **OptMA.lab** (Laboratório de Optrônica e Microtecnologias Aplicadas).
