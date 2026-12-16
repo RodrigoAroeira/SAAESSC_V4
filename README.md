@@ -50,22 +50,22 @@ Rust was chosen for V4 to make this two-MCU instrumentation system safer to chan
 ### ESP32 (gateway)
 
 ```sh
-make prepare          # install ESP targets (generates export-esp.sh)
-. ./export-esp.sh     # Linux/macOS
-make run              # V4 classic ESP32 (default CHIP=esp32)
-make run CHIP=s3      # ESP32-S3 build
+make prepare            # install ESP targets (generates export-esp.sh)
+. ./export-esp.sh       # Linux/macOS (or espup PowerShell env on Windows)
+
+cd crates/esp32
+cargo run --release     # classic ESP32 (default target) - flash + monitor
+cargo run --release --target xtensa-esp32s3-espidf  # ESP32-S3
 ```
 
-Useful targets: `make build`, `make flash`, `make monitor`, `make detect`, `make smoke`, `make check`.
-
-Windows: use WSL/Git Bash/MSYS2 for `make`. For a native shell, use the espup-generated PowerShell env script instead of `export-esp.sh`, and pass `PORT=COMx` / `PYTHON=python` (e.g. `make flash CHIP=s3 PORT=COM5 PYTHON=python`).
+`cargo run` uses `espflash` (set `PORT=...` to select a serial port). `make esp-run` / `make esp-flash` remain convenience wrappers.
 
 ### STM32 (measurement firmware)
 
 ```sh
 rustup target add thumbv7m-none-eabi
 cd crates/stm32
-cargo run --release   # flashes via probe-rs (STM32F103RE)
+cargo run --release     # flash + run via probe-rs (STM32F103RE)
 ```
 
 ## How to Use
@@ -108,7 +108,7 @@ python3 tests/test_serial.py --port /dev/ttyACM0
 
 ## Notes
 
-- `make check` runs host-side format/lint/tests for `protocol` and `link` (no hardware required).
+- `make check` runs host-side format/lint/tests for `protocol` and `link` (no hardware required). For firmware, prefer `cargo run --release` in `crates/esp32` or `crates/stm32`.
 - DAQ timing/sampling parity with V3 is still pending validation before characterization/HIL sign-off.
 
 ## Acknowledgments

@@ -1,13 +1,19 @@
 [build]
-target = "xtensa-esp32s3-espidf"
-
-[target.xtensa-esp32s3-espidf]
-linker = "ldproxy"
-runner = "espflash flash --chip esp32s3"
+target = "xtensa-esp32-espidf"
 
 [target.xtensa-esp32-espidf]
 linker = "ldproxy"
-runner = "espflash flash --chip esp32"
+runner = ["python3", "../../scripts/cargo_espflash.py"]
+
+[target.xtensa-esp32-espidf.env]
+ESPFLASH_CHIP = "esp32"
+
+[target.xtensa-esp32s3-espidf]
+linker = "ldproxy"
+runner = ["python3", "../../scripts/cargo_espflash.py"]
+
+[target.xtensa-esp32s3-espidf.env]
+ESPFLASH_CHIP = "esp32s3"
 
 [unstable]
 build-std = ["std", "panic_abort"]
