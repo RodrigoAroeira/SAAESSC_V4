@@ -46,10 +46,10 @@ all: ## Build both chips (the second one costs 15-40 min, once)
 	$(MAKE) --no-print-directory CHIP=esp32 build
 
 detect: ## Print the chip and port of the attached board
-	@scripts/detect-chip.sh
+	@$(PYTHON) scripts/detect-chip.py
 
 auto: ## Detect the attached chip, then build and flash it
-	@out=$$(scripts/detect-chip.sh) || exit 1; \
+	@out=$$($(PYTHON) scripts/detect-chip.py) || exit 1; \
 	  chip=$${out%% *}; port=$${out##* }; \
 	  echo "detected: $$chip on $$port"; \
 	  $(MAKE) --no-print-directory CHIP=$$chip PORT=$$port run
