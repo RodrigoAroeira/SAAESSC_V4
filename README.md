@@ -11,6 +11,16 @@ V4 is a Rust rewrite of V3. The system is split across two MCUs with a shared wi
 - **ESP32** (gateway): Wi-Fi AP, HTTP API, USB/serial host link, I2C master.
 - **STM32F103RE** (measurement): signal generation, acquisition, and routine execution, I2C slave.
 
+## Why Rust
+
+Rust was chosen for V4 to make this two-MCU instrumentation system safer to change than the V3 C/C++ implementation.
+
+- **Memory safety with low-level control.** Rust prevents common C/C++ bug classes such as use-after-free, out-of-bounds access, and data races in safe code at compile time, while keeping performance and control comparable to C/C++ and without a garbage collector.
+- **Explicit states and errors.** Commands, responses, and failure cases can be modeled as typed values, and the compiler checks that cases are handled exhaustively. This makes it harder to miss edge cases like invalid input, a busy device, or a communication failure during refactors.
+- **Consistent workflow.** Cargo provides one editor-agnostic workflow for building, formatting, linting, testing, and running (`cargo build`, `cargo test`, `cargo fmt`, `cargo clippy`). The same commands work locally and in automation.
+- **Dependency management with crates.** Dependencies are declared in `Cargo.toml` and pinned in `Cargo.lock`, making it easy to reuse existing crates and reproduce builds across machines.
+- **Fast off-hardware testing.** Built-in test support makes it practical to validate protocol and control logic on a development machine before relying on flash-and-debug cycles.
+
 ## Repository Structure
 
 - `crates/protocol/`: Shared `no_std` wire protocol (24-byte commands, status, telemetry parsing).
