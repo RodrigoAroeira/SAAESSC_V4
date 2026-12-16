@@ -57,6 +57,9 @@ impl TelemetryTxQueue {
 
     /// Formats one [`Telemetry`] sample as `current voltage time_ms[_freq]\n`
     /// and pushes it into the I2C TX queue.
+    ///
+    /// When the queue is full, the oldest complete line is dropped so a
+    /// partial line is never emitted as a valid sample.
     pub fn push_sample(&self, sample: Telemetry) {
         let mut line = String::<{ MAX_LINE + 2 }>::new();
         if writeln!(line, "{sample}").is_err() {
@@ -65,12 +68,19 @@ impl TelemetryTxQueue {
 
         TX_BYTES.lock(|q| {
             let mut q = q.borrow_mut();
-            let needed = line.len();
-            while q.len() + needed > TX_QUEUE_CAPACITY {
-                if q.pop_front().is_none() {
-                    break;
+
+            while q.len() + line.len() > TX_QUEUE_CAPACITY && !q.is_empty() {
+                while let Some(byte) = q.pop_front() {
+                    if byte == b'\n' {
+                        break;
+                    }
                 }
             }
+
+            if q.len() + line.len() > TX_QUEUE_CAPACITY {
+                return;
+            }
+
             for &b in line.as_bytes() {
                 let _ = q.push_back(b);
             }

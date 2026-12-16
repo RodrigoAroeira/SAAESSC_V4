@@ -3,8 +3,9 @@
 //! All communication with the STM32 runs over this single I2C bus:
 //! - Commands: `write_read` sends the 24-byte [`RoutineCommand`] packet and
 //!   reads back [`ACK_BYTE`] (`0xA5`) in one repeated-start transaction.
-//! - Telemetry: a background worker polls the slave for pending ASCII lines
-//!   (`current voltage time_ms[_freq]\n`), ignoring `0x00` idle padding bytes.
+//! - Telemetry: a background worker polls the slave in `POLL_CHUNK`-sized
+//!   reads for pending ASCII lines (`current voltage time_ms[_freq]\n`),
+//!   ignoring `0x00` idle padding bytes.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,7 +15,7 @@ use esp_idf_svc::hal::delay::TickType;
 use esp_idf_svc::hal::gpio::AnyIOPin;
 use esp_idf_svc::hal::i2c::{I2c, I2cConfig, I2cDriver};
 use esp_idf_svc::hal::units::FromValueType;
-use protocol::{ACK_BYTE, LineAssembler, RoutineCommand};
+use protocol::{ACK_BYTE, LineAssembler, POLL_CHUNK, RoutineCommand};
 
 use crate::hub::TelemetryHub;
 use crate::state::RunState;
@@ -27,9 +28,6 @@ const I2C_FREQ_KHZ: u32 = 100;
 
 /// Transaction timeout for command dispatch and telemetry reads.
 const IO_TIMEOUT: Duration = Duration::from_millis(100);
-
-/// Chunk size drained per telemetry poll.
-const READ_CHUNK: usize = 64;
 
 /// Polling cadence while a measurement run is active.
 const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(5);
@@ -71,12 +69,13 @@ pub fn send_command(bus: &SharedI2c, cmd: &RoutineCommand) -> bool {
 /// Polls the STM32 slave forever and feeds parsed lines into [`TelemetryHub`].
 pub fn run_telemetry_poller(bus: SharedI2c, hub: Arc<TelemetryHub>, state: Arc<RunState>) {
     let mut assembler = LineAssembler::new();
-    let mut buffer = [0u8; READ_CHUNK];
+    let mut buffer = [0u8; POLL_CHUNK];
     let timeout = TickType::from(IO_TIMEOUT).0;
 
     loop {
         let read_result = {
             let Ok(mut driver) = bus.lock() else {
+                assembler.reset();
                 std::thread::sleep(IDLE_POLL_INTERVAL);
                 continue;
             };
@@ -88,7 +87,7 @@ pub fn run_telemetry_poller(bus: SharedI2c, hub: Arc<TelemetryHub>, state: Arc<R
         if read_result.is_ok() {
             for &byte in &buffer {
                 // The slave pads unread tail bytes with NUL when its TX ring
-                // has fewer than `READ_CHUNK` bytes queued.
+                // has fewer than `POLL_CHUNK` bytes queued.
                 if byte == 0x00 {
                     continue;
                 }
@@ -108,6 +107,10 @@ pub fn run_telemetry_poller(bus: SharedI2c, hub: Arc<TelemetryHub>, state: Arc<R
                     Err(_) => state.note_error("telemetry line rejected"),
                 }
             }
+        } else {
+            // A failed read leaves stale bytes in the buffer. Drop any partial
+            // line instead of joining it to the next successful read.
+            assembler.reset();
         }
 
         if !got_data {
